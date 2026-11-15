@@ -1,0 +1,28 @@
+# Deny by default. Keep source, maintained configuration, and test fixtures only.
+# Weights, features, clips and results live outside the source tree (see README).
+*
+!/.gitignore
+!/README.md
+!/CONTRIBUTING.md
+!/Makefile
+!/pyproject.toml
+!/LICENSE
+
+!/src/
+!/src/ai_eve/
+!/src/ai_eve/**/
+!/src/ai_eve/**/*.py
+
+!/scripts/
+!/scripts/**/
+!/scripts/**/*.py
+!/scripts/**/*.sh
+
+!/configs/
+!/configs/**/
+!/configs/**/*.yaml
+
+!/tests/
+!/tests/**/
+!/tests/**/*.py
+!/tests/fixtures/**/*.json
