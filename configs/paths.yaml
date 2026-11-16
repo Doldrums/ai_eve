@@ -1,0 +1,7 @@
+# Locations outside the source tree used by the shared pose and blur modules.
+# Each entry can be overridden by AI_EVE_<KEY> (upper case), for example
+# AI_EVE_WORK_DIR=/scratch/me/ai_eve_work. A different file can be named with
+# AI_EVE_PATHS. "~" and ${VAR} are expanded.
+
+work_dir: ~/cv801/ai_eve_work                    # caches and outputs written by scripts
+dwpose_dir: ~/cv801/data/gen_pack/tools/models/DWPose   # yolox_l.onnx, dw-ll_ucoco_384.onnx
