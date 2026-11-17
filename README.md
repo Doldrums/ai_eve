@@ -8,20 +8,8 @@ A logistic fusion turns them into one score, and two thresholds frozen in advanc
 
 [![AI-EVE reads one clip in five branches for the verdict and one branch for the trend](../../raw/assets/11_aieve_framework.png)](#how-ai-eve-works)
 
-[Results](#results) · [How AI-EVE works](#how-ai-eve-works) · [Quick start](#quick-start) ·
+[How AI-EVE works](#how-ai-eve-works) · [Quick start](#quick-start) ·
 [Training version 7.3](#training-version-73) · [Layout](#layout) · [Contributing](CONTRIBUTING.md)
-
-## Results
-
-Each test set is a set of clips from accounts that no version saw in training. The thresholds come from training only:
-T1 lets through 1 % of live clips and T5 lets through 5 %. The rule for every test is written down and hashed before any clip is scored.
-
-| Version | Test set | AUC | AI above T1 | Live above T1 / T5 | Frozen in advance |
-| --- | --- | --- | --- | --- | --- |
-| 7.3 | batch 14: 97 AI clips of 13 accounts, 1,181 live clips of 113 accounts | in progress | | | no |
-| 7.3 | batch 11 | in progress | | | no |
-
-Batches 11 and 14 stay test sets. Their numbers for version 7.3 are checks after the test, not frozen tests. AIGVDBench is held out of all training as the next frozen test.
 
 ## How AI-EVE works
 
