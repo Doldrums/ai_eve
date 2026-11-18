@@ -95,3 +95,10 @@ def test_window_pads_short_frames_and_crops_are_frame_major():
     assert win.shape == (800, 448, 3) and win[400, 200, 2] == 255
     c = crops.clip_crops([np.full((960, 540, 3), i, np.uint8) for i in range(12)])
     assert c.shape == (60, 224, 224, 3) and c[4, 0, 0, 0] == 0 and c[5, 0, 0, 0] == 1
+
+
+def test_repository_paths_config_is_valid():
+    from ai_eve.data.paths import load_paths
+    p = load_paths(env={'HOME': '/h'})
+    assert str(p.dwpose_dir).startswith('/h/') and p.bench11 is not None and p.legacy is not None
+    assert str(load_paths(env={'HOME': '/h', 'AI_EVE_WORK_DIR': '/w'}).work_dir) == '/w'

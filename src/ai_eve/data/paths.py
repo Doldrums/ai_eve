@@ -1,4 +1,4 @@
-"""Locations of caches and pose models.
+"""Locations of caches, models, weights and benchmark lists.
 
 They come from ``configs/paths.yaml`` (or the file named by ``AI_EVE_PATHS``), and every
 entry can be overridden by ``AI_EVE_<KEY>``; nested keys join with ``__``, for example
@@ -17,10 +17,34 @@ ENV_PREFIX = 'AI_EVE_'
 CONFIG_ENV = 'AI_EVE_PATHS'
 
 
+class Bench11Paths(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    clip_list: Path
+    keep: Path
+    roles: Path
+    pages: Path
+    reference: Path
+
+
+class LegacyPaths(BaseModel):
+    """Feature stores of the research runs, read only with ``--reuse-cached``."""
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    blur: Path
+    rhythm: Path
+    dino: Path
+    resnet: Path
+
+
 class Paths(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     work_dir: Path
     dwpose_dir: Path
+    weights_v7: Path | None = None
+    dinov2_model: str | None = None
+    wan_vae_dir: Path | None = None
+    ffmpeg: Path | None = None
+    bench11: Bench11Paths | None = None
+    legacy: LegacyPaths | None = None
 
 
 def expand(value: str, env: Mapping[str, str]) -> str:
