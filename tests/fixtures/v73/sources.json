@@ -1,0 +1,32 @@
+{
+  "items": [
+    {"id": "acc_a.7000000000000000001", "set": "ai", "path": "/v/a1.mp4", "group": "acc_a"},
+    {"id": "acc_a.7000000000000000002", "set": "ai", "path": "/v/a2.mp4", "group": "acc_a"},
+    {"id": "acc_b.7000000000000000003", "set": "ai", "path": "/v/b1.mp4", "group": "acc_b"},
+    {"id": "live_c.7000000000000000004", "set": "live", "path": "/v/c1.mp4", "group": "live_c"},
+    {"id": "live_d.7000000000000000005", "set": "live", "path": "/v/d1.mp4", "group": "live_d"},
+    {"id": "live_t.7000000000000000006", "set": "live", "path": "/v/t1.mp4", "group": "live_t"},
+    {"id": "trend_x.7000000000000000007", "set": "trend", "path": "/v/x1.mp4", "group": "trend_x"}
+  ],
+  "votes": {
+    "acc_a.7000000000000000001": {"r1": {"label": "ai"}},
+    "acc_a.7000000000000000002": {"r1": {"label": "nodance"}},
+    "acc_b.7000000000000000003": {"r1": {"label": "ai"}},
+    "live_d.7000000000000000005": {"r2": {"label": "bad"}}
+  },
+  "pairs": {
+    "C.gen.t.song.7000000000000000004__s1": {"dom": "pairs", "y": 1, "path": "/p/copy.mp4"},
+    "D.t.song.7000000000000000004": {"dom": "pairs", "y": 0, "path": "/p/drv.mp4"},
+    "feed.only": {"dom": "feed", "y": 1, "path": "/p/feed.mp4"}
+  },
+  "test_rows": [["live_t.7000000000000000099", "/v/t9.mp4", "0", "live_t"]],
+  "external": {
+    "extset": {
+      "0": {"key": "ext_ai_1", "path": "/e/1.mp4", "y": 1, "generator": "g1"},
+      "1": {"key": "ext_ai_2", "path": "/e/2.mp4", "y": 1, "generator": "g1"},
+      "2": {"key": "ext_ai_3", "path": "/e/3.mp4", "y": 1, "generator": "g2"},
+      "3": {"key": "ext_live_1", "path": "/e/4.mp4", "y": 0, "generator": ""},
+      "4": {"key": "ext_live_2", "path": "/e/5.mp4", "y": 0, "generator": ""}
+    }
+  }
+}

@@ -1,0 +1,99 @@
+# Version 7.3 detector: training recipe and input locations.
+# ${AI_EVE_*} references are expanded from the environment; an unset variable is an error.
+#   AI_EVE_RUNS  root of the research runs (feature caches, measurements, manifests)
+#   AI_EVE_DATA  root of the external datasets (data/ext)
+#   AI_EVE_WORK  work directory outside the source tree (caches and outputs of this package)
+#   AI_EVE_MODELS  generator repositories and weights (token bank only)
+# A path is expanded only when a stage reads it, so training needs no AI_EVE_MODELS.
+version: "7.3"
+work_dir: ${AI_EVE_WORK}/v73
+
+training_list:
+  items: ${AI_EVE_RUNS}/clean/items.json
+  votes: ${AI_EVE_RUNS}/clean/votes.json
+  pairs_manifest: ${AI_EVE_RUNS}/v7/manifest.json
+  test_lists:                       # frozen tests: their clips and their accounts are excluded
+    - ${AI_EVE_RUNS}/b14/test_v71.tsv
+    - ${AI_EVE_RUNS}/b11v72/test.tsv
+  rejecting_labels: [nodance, bad, wrongclass]
+  trend_buckets: 50
+  external_root: ${AI_EVE_DATA}/ext
+  external_caps:                    # AI clips per dataset, spread over generators; live capped alike
+    deepaction: 600
+    ttdf: 600
+    genvideo: 600
+    genvidbench: 600
+    rabench: 600
+    genbuster: 600
+  external_buckets: 20
+
+inputs:
+  dinov3_dir: ${AI_EVE_RUNS}/base/feat_dv3
+  dinov3_rows: [1, 2]               # blocks 12 and 16 of [8, 12, 16, 20, 24]
+  vjepa_dir: ${AI_EVE_RUNS}/base/feat_vjepa
+  blur_frozen: ${AI_EVE_RUNS}/v7/base_feats.json
+  blur_meas_root: ${AI_EVE_RUNS}/pairphys
+  blur_meas_prefix: meas
+  rhythm_frozen: ${AI_EVE_RUNS}/v7/base_feats.json
+  blur_out: ${AI_EVE_RUNS}/pairphys/meas_ai_eve   # blur of clips computed here (read like the other meas* dirs)
+  pose_dir: ${AI_EVE_RUNS}/pairphys/pose
+  dwpose_models: ${AI_EVE_MODELS}/DWPose           # yolox_l.onnx, dw-ll_ucoco_384.onnx
+  props_seed: []                    # props JSON files read before computing missing ones
+  latents:
+    families: ${AI_EVE_RUNS}/subspace/latman/mtv/clipfeat.npz
+    kinds: null                     # null = every kind in the bank
+    ext:
+      - ${AI_EVE_RUNS}/subspace/v73/mtvtok/_clipfeat_ext.npz
+    tokens_dir: ${AI_EVE_RUNS}/subspace/v73/mtvtok   # token files of clips outside the bank
+    bank_dir: ${AI_EVE_RUNS}/subspace/mtvtok         # the bank the families were found on
+    bank_listing: ${AI_EVE_RUNS}/subspace/latman/mtv/pixprops_files.json
+    sae: ${AI_EVE_RUNS}/subspace/mtvsae/sae.pt
+    families_json: ${AI_EVE_RUNS}/subspace/latman/mtv/families.json
+
+gate:                               # MTVCrafter families kept as detector inputs
+  mgen_shift_min: 0.5
+  mgen_up_min: 0.7
+  mgen_q_max: 0.05
+  mvae_q_min: 0.05
+  fire_copy_min: 0.01
+
+model:
+  blocks: [blur, lat_mtv]
+  impute: live                      # live = median of live clips; pooled = median of all clips
+  resolutions: ["720x1280", "576x1024", "1080x1920"]
+  probe_c: 0.01
+  fusion_c: 0.3
+  max_iter: 5000
+  outer_folds: 5
+  inner_folds: 3
+  seed: 0
+  bootstrap_rounds: 1000
+  bootstrap_seed: 0
+  bootstrap_percentile: 0.9
+
+sae:
+  n_latents: 16384
+  k: 64
+  steps: 30000
+  batch: 4096
+  lr: 2.0e-4
+  seed: 0
+
+families:
+  min_fire: 0.001
+  knn: 12
+  per_cluster: 25
+  min_clusters: 40
+  min_size: 8
+  max_size: 120
+  motion_bins: 10
+
+token_bank:
+  repo: ${AI_EVE_MODELS}/mtvcrafter
+  weights: ${AI_EVE_MODELS}/weights
+  block: 36
+  blocks: [28, 36]
+  step: 49
+  n_steps: 50
+  tokens: 384
+  seed: 6666
