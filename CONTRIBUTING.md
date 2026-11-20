@@ -22,6 +22,9 @@ python3 -m venv .venv
 
 ## Implementation
 
+Code carries no comments. A docstring is one sentence and appears only where the name
+does not say enough. Configuration files carry no comments either.
+
 Keep configuration validation, side effects and pure transformations separate.
 Feature extractors are pure functions of decoded frames plus a loaded model;
 reading videos, caching features and writing results are thin layers around them.
