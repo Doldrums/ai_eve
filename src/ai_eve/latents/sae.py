@@ -1,10 +1,4 @@
-"""TopK sparse autoencoder over generator tokens.
-
-The encoder keeps the ``k`` largest pre-activations of every token (ReLU applied),
-the decoder columns are kept at unit norm after every step, and tokens are
-standardised per channel with the bank mean and standard deviation. A checkpoint
-is ``{'state', 'mu', 'sd'}`` as in the research runs, so either side can read it.
-"""
+"""TopK sparse autoencoder over standardised generator tokens."""
 
 from __future__ import annotations
 
@@ -13,7 +7,6 @@ import torch
 
 
 class TopKSAE(torch.nn.Module):
-    """``enc`` -> top-k ReLU code -> ``dec`` (no bias) + pre-bias ``b``."""
 
     def __init__(self, d, n_latents, k):
         super().__init__()
@@ -36,35 +29,31 @@ class TopKSAE(torch.nn.Module):
 
 
 def standardisation(x, eps=1e-3):
-    """Per-channel mean and standard deviation (+ ``eps``) of the bank tokens."""
     x = np.asarray(x, np.float32)
     return x.mean(0), x.std(0) + eps
 
 
-def train_sae(x, n_latents, k, steps, batch, lr, seed=0, device='cuda', log=None, log_every=5000):
-    """Fit a TopK SAE on standardised tokens ``x`` [n, d] (random batches with replacement).
-
-    ``log(step, loss, fve, dead)`` is called every ``log_every`` steps.
-    """
+def train_sae(x, cfg, device='cuda', log=None, log_every=5000):
+    """SAE fitted on standardised tokens with unit-norm decoder columns."""
     xt = torch.as_tensor(np.asarray(x, np.float32), device=device)
-    torch.manual_seed(seed)
-    model = TopKSAE(xt.shape[1], n_latents, k).to(device)
-    opt = torch.optim.Adam(model.parameters(), lr)
-    generator = torch.Generator(device=device).manual_seed(seed)
-    for step in range(steps):
-        idx = torch.randint(0, len(xt), (batch,), device=device, generator=generator)
-        xb = xt[idx]
-        recon, _ = model(xb)
-        loss = ((recon - xb) ** 2).mean()
-        opt.zero_grad()
+    torch.manual_seed(cfg.seed)
+    model = TopKSAE(xt.shape[1], cfg.n_latents, cfg.k).to(device)
+    optimiser = torch.optim.Adam(model.parameters(), cfg.lr)
+    generator = torch.Generator(device=device).manual_seed(cfg.seed)
+    for step in range(cfg.steps):
+        batch = xt[torch.randint(0, len(xt), (cfg.batch,), device=device, generator=generator)]
+        recon, _ = model(batch)
+        loss = ((recon - batch) ** 2).mean()
+        optimiser.zero_grad()
         loss.backward()
-        opt.step()
+        optimiser.step()
         with torch.no_grad():
             model.dec.weight.data = torch.nn.functional.normalize(model.dec.weight.data, dim=0)
-        if log is not None and step % log_every == 0:
+        if log and step % log_every == 0:
             with torch.no_grad():
                 dead = (model.code(xt[::11]).sum(0) == 0).float().mean().item()
-            log(step, loss.item(), 1 - loss.item() / xb.var(0).mean().item(), dead)
+            log(f'step {step}: loss {loss.item():.4f}, FVE {1 - loss.item() / batch.var(0).mean().item():.3f}, '
+                f'dead {dead:.3f}')
     return model.eval()
 
 
@@ -76,28 +65,17 @@ def save_sae(path, model, mu, sd):
 
 
 def load_sae(path, k, device='cuda'):
-    """(model, mu, sd) of a checkpoint; sizes are read from the stored weights."""
-    ck = torch.load(path, map_location='cpu', weights_only=False)
-    n_latents, d = ck['state']['enc.weight'].shape
+    checkpoint = torch.load(path, map_location='cpu', weights_only=False)
+    n_latents, d = checkpoint['state']['enc.weight'].shape
     model = TopKSAE(d, n_latents, k)
-    model.load_state_dict(ck['state'])
-    return model.to(device).eval(), np.asarray(ck['mu']), np.asarray(ck['sd'])
+    model.load_state_dict(checkpoint['state'])
+    return model.to(device).eval(), np.asarray(checkpoint['mu']), np.asarray(checkpoint['sd'])
 
 
 def topk_codes(model, tokens, mu, sd, device='cuda'):
-    """Standardised tokens (float16-rounded, as stored by the research bank) and their
-    top-k latent ids and values: (x [n, d] float32, idx [n, k] int32, val [n, k] float32)."""
+    """Standardised tokens rounded to float16, and their top-k latent ids and activations."""
     with torch.no_grad():
         x = (torch.as_tensor(np.asarray(tokens, np.float32), device=device)
              - torch.as_tensor(mu, device=device)) / torch.as_tensor(sd, device=device)
         values, index = model.code(x).topk(model.k, dim=-1)
-    return (x.half().float().cpu().numpy(), index.int().cpu().numpy(),
-            values.float().cpu().numpy())
-
-
-def dense_codes(model, tokens, mu, sd, device='cuda'):
-    """Full [n, n_latents] code of raw tokens (for new clips)."""
-    with torch.no_grad():
-        x = (torch.as_tensor(np.asarray(tokens, np.float32), device=device)
-             - torch.as_tensor(mu, device=device)) / torch.as_tensor(sd, device=device)
-        return model.code(x).float().cpu().numpy()
+    return x.half().float().cpu().numpy(), index.int().cpu().numpy(), values.float().cpu().numpy()

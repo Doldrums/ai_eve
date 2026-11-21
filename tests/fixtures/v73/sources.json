@@ -1,5 +1,5 @@
 {
-  "items": [
+  "clips": [
     {"id": "acc_a.7000000000000000001", "set": "ai", "path": "/v/a1.mp4", "group": "acc_a"},
     {"id": "acc_a.7000000000000000002", "set": "ai", "path": "/v/a2.mp4", "group": "acc_a"},
     {"id": "acc_b.7000000000000000003", "set": "ai", "path": "/v/b1.mp4", "group": "acc_b"},
@@ -19,7 +19,7 @@
     "D.t.song.7000000000000000004": {"dom": "pairs", "y": 0, "path": "/p/drv.mp4"},
     "feed.only": {"dom": "feed", "y": 1, "path": "/p/feed.mp4"}
   },
-  "test_rows": [["live_t.7000000000000000099", "/v/t9.mp4", "0", "live_t"]],
+  "held_out": [["live_t.7000000000000000099", "/v/t9.mp4", "live", "live_t", "test_live"]],
   "external": {
     "extset": {
       "0": {"key": "ext_ai_1", "path": "/e/1.mp4", "y": 1, "generator": "g1"},

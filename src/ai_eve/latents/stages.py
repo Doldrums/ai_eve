@@ -1,14 +1,4 @@
-"""Stages of the latent-family pipeline over a token bank directory.
-
-  train_sae_stage   TopK SAE on every bank token of the chosen block
-  encode_bank       SAE codes of the bank clips (approved live / AI, drivers, copies)
-  find_stage        families of latents and their copy / VAE tests -> families.json
-  clipfeat_stage    plain and motion-matched family features of the bank -> clipfeat.npz
-  clipfeat_ext      motion-matched family features of new clips -> _clipfeat_ext.npz
-
-Each stage reads its inputs, calls the pure functions of ``families``,
-``clipfeat`` and ``sae``, and writes one output atomically.
-"""
+"""Stages that turn token files into an SAE, latent families and family features."""
 
 from __future__ import annotations
 
@@ -19,101 +9,81 @@ from pathlib import Path
 
 import numpy as np
 
-from . import clipfeat as CF
-from . import families as FAM
-from . import sae as SAE
-from .tokens import bank_files, block_tokens, kind_key, normalised_labels
+from ..models.v73_config import expand
+from . import clipfeat
+from .families import find_families
+from .sae import load_sae, save_sae, standardisation, topk_codes, train_sae
+from .tokens import block_tokens, kind_key, normalised_labels
 
 
 @dataclass
 class BankCodes:
-    x: np.ndarray            # [tokens, d] standardised tokens
-    lab: np.ndarray          # [tokens, 4] frame, row / rows, column / columns, pixel motion
-    clip_of: np.ndarray      # [tokens] bank clip index
-    top_idx: np.ndarray      # [tokens, k] latent ids
-    top_val: np.ndarray      # [tokens, k] activations
+    x: np.ndarray
+    lab: np.ndarray
+    clip_of: np.ndarray
+    top_idx: np.ndarray
+    top_val: np.ndarray
     kinds: np.ndarray
     keys: np.ndarray
 
 
-def _atomic(path, write):
+def save_atomic(path, write):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f'_tmp.{os.getpid()}.{path.name}'
-    with open(tmp, 'wb') as handle:
-        write(handle)
+    tmp = path.parent / f'{path.stem}.{os.getpid()}.tmp{path.suffix}'
+    write(tmp)
     tmp.replace(path)
 
 
-def train_sae_stage(directory, block, cfg, out, device='cuda', log=print):
-    """Standardise every token of ``block`` in the bank and fit the SAE (``sae`` config section)."""
-    files = bank_files(directory)
-    x = np.concatenate([block_tokens(np.load(f), block) for f in files])
-    mu, sd = SAE.standardisation(x)
-    log(f'tokens {x.shape} from {len(files)} clips')
-    model = SAE.train_sae((x - mu) / sd, cfg.n_latents, cfg.k, cfg.steps, cfg.batch, cfg.lr, cfg.seed, device,
-                          log=lambda s, loss, fve, dead: log(f'{s} loss {loss:.4f} FVE {fve:.3f} dead {dead:.3f}'))
-    SAE.save_sae(Path(out), model, mu, sd)
-    return model
+def sae_stage(files, block, cfg, out, log):
+    tokens = np.concatenate([block_tokens(np.load(f), block) for f in files])
+    mu, sd = standardisation(tokens)
+    log(f'SAE on {tokens.shape[0]} tokens of {len(files)} clips')
+    save_sae(Path(out), train_sae((tokens - mu) / sd, cfg, log=log), mu, sd)
 
 
-def encode_bank(files, model, mu, sd, block, device='cuda'):
-    """SAE codes and token labels of every bank file, in file order."""
-    xs, labs, clips, idx, val, kinds, keys = [], [], [], [], [], [], []
+def encode_bank(files, sae_path, k, block):
+    model, mu, sd = load_sae(sae_path, k)
+    parts = []
     for i, path in enumerate(files):
         record = np.load(path)
-        x, ti, tv = SAE.topk_codes(model, block_tokens(record, block), mu, sd, device)
-        xs.append(x)
-        labs.append(normalised_labels(record))
-        clips.append(np.full(len(x), i))
-        idx.append(ti)
-        val.append(tv)
-        kind, key = kind_key(path)
-        kinds.append(kind)
-        keys.append(key)
-    return BankCodes(np.concatenate(xs), np.concatenate(labs), np.concatenate(clips), np.concatenate(idx),
-                     np.concatenate(val), np.array(kinds), np.array(keys))
+        x, top_idx, top_val = topk_codes(model, block_tokens(record, block), mu, sd)
+        parts.append((x, normalised_labels(record), np.full(len(x), i), top_idx, top_val))
+    names = [kind_key(f) for f in files]
+    return BankCodes(*(np.concatenate(column) for column in zip(*parts)),
+                     np.array([n[0] for n in names]), np.array([n[1] for n in names]))
 
 
-def find_stage(codes, cfg, n_latents, out):
-    """Families of latents (``families`` config section) -> JSON."""
-    result = FAM.find_families(codes.top_idx, codes.top_val, codes.x.astype(np.float64), codes.clip_of,
-                               codes.kinds, codes.keys, cfg, n_latents)
-    _atomic(out, lambda h: h.write(json.dumps(result, indent=1, default=float).encode()))
+def families_stage(codes, cfg, n_latents, out):
+    result = find_families(codes.top_idx, codes.top_val, codes.x.astype(np.float64), codes.clip_of,
+                           codes.kinds, codes.keys, cfg, n_latents)
+    save_atomic(out, lambda p: p.write_text(json.dumps(result, indent=1, default=float), encoding='utf-8'))
     return result
 
 
-def clipfeat_stage(codes, families, n_bins, out):
-    """Bank clip features and per-family paired statistics -> npz."""
-    edges = CF.motion_edges(codes.lab[:, 3], n_bins)
-    bins = CF.motion_bins(codes.lab[:, 3], edges)
-    totals = CF.family_totals(codes.top_idx, codes.top_val, families)
-    plain, matched = CF.bank_clip_features(totals, codes.clip_of, bins, len(codes.keys), n_bins)
-    record = CF.bank_record(families, plain, matched, codes.kinds, codes.keys)
-    _atomic(out, lambda h: np.savez(h, **record))
+def bank_stage(codes, families, n_bins, out):
+    edges = clipfeat.motion_edges(codes.lab[:, 3], n_bins)
+    totals = clipfeat.family_totals(codes.top_idx, codes.top_val, families)
+    plain, matched = clipfeat.bank_clip_features(totals, codes.clip_of, clipfeat.motion_bins(codes.lab[:, 3], edges),
+                                                 len(codes.keys), n_bins)
+    record = clipfeat.bank_record(families, plain, matched, codes.kinds, codes.keys, edges)
+    save_atomic(out, lambda p: np.savez(p, **record))
     return record
-
-
-def bank_motion(files):
-    """Pixel motion of every bank token (the motion deciles are fixed on it)."""
-    return np.concatenate([np.load(f)['lab'][:, 3].astype(np.float32) for f in files])
-
-
-def clipfeat_ext(ext_dir, model, mu, sd, block, families, edges, device='cuda'):
-    """Motion-matched features of every token file in ``ext_dir`` -> ``ext_dir/_clipfeat_ext.npz``."""
-    ext_dir = Path(ext_dir)
-    files = sorted(p for p in ext_dir.glob('*.npz') if not p.name.startswith('_'))
-    rows, keys = [], []
-    for path in files:
-        record = np.load(path)
-        _, ti, tv = SAE.topk_codes(model, block_tokens(record, block), mu, sd, device)
-        rows.append(CF.clip_feature_ext(ti, tv, record['lab'][:, 3], families, edges))
-        keys.append(path.stem)
-    feat = np.array(rows, np.float32).reshape(len(rows), len(families))
-    _atomic(ext_dir / '_clipfeat_ext.npz', lambda h: np.savez(h, feat_mot=feat, key=np.array(keys)))
-    return feat, keys
 
 
 def load_families(path):
     with open(path, encoding='utf-8') as handle:
         return json.load(handle)['families']
+
+
+def token_features(files, latents, k, block, out):
+    """Motion-matched family features of token files of clips outside the bank."""
+    model, mu, sd = load_sae(expand(latents.sae), k)
+    families = load_families(expand(latents.families))
+    edges = np.load(expand(latents.bank))['motion_edges']
+    rows = []
+    for path in files:
+        record = np.load(path)
+        _, top_idx, top_val = topk_codes(model, block_tokens(record, block), mu, sd)
+        rows.append(clipfeat.clip_feature(top_idx, top_val, record['lab'][:, 3], families, edges))
+    save_atomic(out, lambda p: np.savez(p, feat_mot=np.array(rows, np.float32), key=np.array([f.stem for f in files])))

@@ -6,7 +6,7 @@ import pytest
 from ai_eve.latents import clipfeat as CF
 from ai_eve.latents import families as FAM
 
-GATE = SimpleNamespace(mgen_shift_min=0.5, mgen_up_min=0.7, mgen_q_max=0.05, mvae_q_min=0.05, fire_copy_min=0.01)
+GATE = SimpleNamespace(shift_min=0.5, up_min=0.7, copy_q_max=0.05, vae_q_min=0.05, copy_fire_min=0.01)
 
 
 def test_bh_matches_hand_computation_and_keeps_nan():
@@ -73,12 +73,12 @@ def test_bank_features_and_record():
             dict(members=[2], gen_shift=0.2, vae_shift=0.1, fire_by_class={})]
     totals = CF.family_totals(top_idx, top_val, fams)
     plain, matched = CF.bank_clip_features(totals, clip_of, bins, n_clips, 4)
-    assert plain.shape == (n_clips, 2) and np.allclose(plain, matched)    # one token per bin per clip
-    rec = CF.bank_record(fams, plain, matched, kinds, keys)
+    assert plain.shape == (n_clips, 2) and np.allclose(plain, matched)
+    rec = CF.bank_record(fams, plain, matched, kinds, keys, np.arange(5.0))
     for name in ('mgen_shift', 'mgen_up', 'mgen_q', 'mvae_q', 'fire_copy'):
         assert rec[name].shape == (2,)
     assert np.isnan(rec['fire_copy'][1])
-    one = CF.clip_feature_ext(top_idx[:4], top_val[:4], np.array([0.0, 1, 2, 3]), fams,
+    one = CF.clip_feature(top_idx[:4], top_val[:4], np.array([0.0, 1, 2, 3]), fams,
                               np.array([0.0, 1, 2, 3, 4]))
     assert np.allclose(one, matched[0])
 

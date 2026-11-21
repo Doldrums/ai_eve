@@ -1,10 +1,4 @@
-"""Latent families of a generator: SAE latents grouped by their token centroids,
-and the paired driver -> copy test that decides which families enter the detector.
-
-All functions are pure numpy / scikit-learn on arrays: ``top_idx`` / ``top_val``
-are the TopK SAE codes of every bank token ([tokens, k] latent ids and values),
-``x`` the standardised tokens, ``clip_of`` the bank clip of each token.
-"""
+"""Families of SAE latents and the paired driver-to-copy test that admits them to the detector."""
 
 from __future__ import annotations
 
@@ -17,10 +11,10 @@ KINDS = ('live', 'ai', 'drv', 'copy', 'drvvae')
 
 
 def family_gate(shift, up, q, vae_q, fire_copy, gate):
-    """Families whose copies move away from their own drivers and the VAE does not explain it."""
-    return ((np.asarray(shift) >= gate.mgen_shift_min) & (np.asarray(up) >= gate.mgen_up_min)
-            & (np.asarray(q) < gate.mgen_q_max) & (np.asarray(vae_q) >= gate.mvae_q_min)
-            & (np.asarray(fire_copy) > gate.fire_copy_min))
+    """Families whose copies rise over their own drivers in a way the VAE alone does not explain."""
+    return ((np.asarray(shift) >= gate.shift_min) & (np.asarray(up) >= gate.up_min)
+            & (np.asarray(q) < gate.copy_q_max) & (np.asarray(vae_q) >= gate.vae_q_min)
+            & (np.asarray(fire_copy) > gate.copy_fire_min))
 
 
 def bh(p):
@@ -28,52 +22,43 @@ def bh(p):
     p = np.asarray(p, float)
     q = np.full(len(p), np.nan)
     ok = np.isfinite(p)
-    pv = p[ok]
-    n = len(pv)
+    n = int(ok.sum())
     if n:
-        order = np.argsort(pv)
-        qq = np.minimum.accumulate((pv[order] * n / np.arange(1, n + 1))[::-1])[::-1]
-        out = np.empty(n)
-        out[order] = np.minimum(qq, 1)
-        q[ok] = out
+        order = np.argsort(p[ok])
+        ranked = np.minimum.accumulate((p[ok][order] * n / np.arange(1, n + 1))[::-1])[::-1]
+        values = np.empty(n)
+        values[order] = np.minimum(ranked, 1)
+        q[ok] = values
     return q
 
 
 def paired_shift(clip_mean, index, keys, other, tag, min_pairs=5):
-    """Change of a family's clip mean from each driver to its own ``other`` clip.
-
-    ``index`` maps (kind, key) to a row of ``clip_mean``. Returns the relative change
-    of the means, the share of pairs going up and the two-sided Wilcoxon p.
-    """
+    """Relative change, share of rising pairs and Wilcoxon p from each driver to its ``other`` clip."""
     if len(keys) < min_pairs:
         return {f'{tag}_shift': np.nan, f'{tag}_up': np.nan, f'{tag}_p': np.nan}
     a = np.array([clip_mean[index[(other, k)]] for k in keys])
     d = np.array([clip_mean[index[('drv', k)]] for k in keys])
-    diff = a - d
-    p = float(wilcoxon(a, d).pvalue) if np.any(diff != 0) else 1.0
+    p = float(wilcoxon(a, d).pvalue) if np.any(a != d) else 1.0
     return {f'{tag}_shift': float((a.mean() - d.mean()) / (d.mean() + 1e-6)),
-            f'{tag}_up': float((diff > 0).mean()), f'{tag}_p': p}
+            f'{tag}_up': float((a - d > 0).mean()), f'{tag}_p': p}
 
 
 def driver_pairs(kinds, keys):
-    """Index (kind, key) -> row, copy keys with a driver, and those with a VAE pass too."""
+    """Row of each (kind, key), the copies that have a driver, and those that also have a VAE pass."""
     index = {(c, k): i for i, (c, k) in enumerate(zip(kinds, keys))}
     copies = [k for c, k in zip(kinds, keys) if c == 'copy' and ('drv', k) in index]
     return index, copies, [k for k in copies if ('drvvae', k) in index]
 
 
-def fire_counts(top_idx, top_val, n_latents):
-    keep = top_val.ravel() > 0
-    return np.bincount(top_idx.ravel()[keep], minlength=n_latents)
-
-
 def latent_centroids(top_idx, top_val, x, n_latents, min_fire):
-    """Active latents (firing on >= ``min_fire`` of tokens) and their activation-weighted token centroids."""
-    active = np.where(fire_counts(top_idx, top_val, n_latents) / len(x) >= min_fire)[0]
-    pos = np.full(n_latents, -1)
-    pos[active] = np.arange(len(active))
-    rows, cols = np.where((pos[top_idx] >= 0) & (top_val > 0))
-    slot = pos[top_idx[rows, cols]]
+    """Latents firing on at least ``min_fire`` of the tokens, and their activation-weighted token means."""
+    on = top_val.ravel() > 0
+    fires = np.bincount(top_idx.ravel()[on], minlength=n_latents)
+    active = np.where(fires / len(x) >= min_fire)[0]
+    slot_of = np.full(n_latents, -1)
+    slot_of[active] = np.arange(len(active))
+    rows, cols = np.where((slot_of[top_idx] >= 0) & (top_val > 0))
+    slot = slot_of[top_idx[rows, cols]]
     weight = top_val[rows, cols]
     centroid = np.zeros((len(active), x.shape[1]))
     np.add.at(centroid, slot, x[rows] * weight[:, None])
@@ -82,31 +67,25 @@ def latent_centroids(top_idx, top_val, x, n_latents, min_fire):
 
 
 def knn_affinity(centroids, k):
-    """Symmetric k-nearest-neighbour graph of centred, normalised centroids (cosine)."""
     z = centroids - centroids.mean(0)
     z = z / np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-12)
     cos = z @ z.T
-    nb = np.argsort(-cos, 1)[:, 1:k + 1]
+    neighbours = np.argsort(-cos, 1)[:, 1:k + 1].ravel()
     rows = np.repeat(np.arange(len(cos)), k)
-    w = sp.csr_matrix((np.clip(cos[rows, nb.ravel()], 1e-4, None), (rows, nb.ravel())), shape=cos.shape)
-    return w.maximum(w.T)
+    graph = sp.csr_matrix((np.clip(cos[rows, neighbours], 1e-4, None), (rows, neighbours)), shape=cos.shape)
+    return graph.maximum(graph.T)
 
 
 def spectral_families(centroids, k, n_clusters, seed=0):
-    """Cluster label of every active latent (spectral clustering of the kNN graph)."""
     from sklearn.cluster import SpectralClustering
 
-    graph = knn_affinity(centroids, k)
-    model = SpectralClustering(n_clusters=n_clusters, affinity='precomputed',
-                               assign_labels='cluster_qr', random_state=seed)
-    return model.fit_predict(graph)
+    model = SpectralClustering(n_clusters=n_clusters, affinity='precomputed', assign_labels='cluster_qr',
+                               random_state=seed)
+    return model.fit_predict(knn_affinity(centroids, k))
 
 
 def manifoldness(points):
-    """1-D Isomap order of member centroids and the share of variance a smooth curve explains.
-
-    Returns (r2, order, position in [0, 1], variance share of the top 3 PCs).
-    """
+    """Share of variance a smooth curve along the 1-D Isomap order explains, the order, positions and top-3 PC share."""
     from sklearn.manifold import Isomap
 
     n = len(points)
@@ -119,49 +98,50 @@ def manifoldness(points):
     curve = np.stack([make_smoothing_spline(s, y[order, j], lam=1e-3 * n)(s) if n >= 5 else y[order, j]
                       for j in range(y.shape[1])], 1)
     r2 = 1 - ((y[order] - curve) ** 2).sum() / (y ** 2).sum()
-    ev = sv ** 2 / (sv ** 2).sum()
-    return float(r2), order, s, float(ev[:3].sum())
+    return float(r2), order, s, float((sv ** 2 / (sv ** 2).sum())[:3].sum())
 
 
 def member_activations(top_idx, top_val, members, chunk=50000):
-    """[tokens, members] activation of each member latent."""
     members = np.asarray(members)
     out = np.zeros((len(top_idx), len(members)))
-    for q in range(0, len(top_idx), chunk):
-        eq = top_idx[q:q + chunk, :, None] == members[None, None]
-        out[q:q + chunk] = (eq * top_val[q:q + chunk, :, None]).sum(1)
+    for start in range(0, len(top_idx), chunk):
+        hit = top_idx[start:start + chunk, :, None] == members[None, None]
+        out[start:start + chunk] = (hit * top_val[start:start + chunk, :, None]).sum(1)
     return out
 
 
 def clip_means(token_values, clip_of, n_clips):
-    total = np.bincount(clip_of, weights=token_values, minlength=n_clips)
-    return total / np.bincount(clip_of, minlength=n_clips)
+    return np.bincount(clip_of, weights=token_values, minlength=n_clips) / np.bincount(clip_of, minlength=n_clips)
+
+
+def describe_family(members, s, r2, ev3, top_idx, top_val, clip_of, kinds, index, copies, vae):
+    total = member_activations(top_idx, top_val, members).sum(1)
+    on = total > 0
+    token_kind = kinds[clip_of]
+    family = dict(members=members, order=s.tolist(), manifold_r2=r2, ev3=ev3, fire=float(on.mean()),
+                  fire_by_class={k: float(on[token_kind == k].mean()) for k in KINDS if (token_kind == k).any()})
+    means = clip_means(total, clip_of, len(kinds))
+    family.update(paired_shift(means, index, copies, 'copy', 'gen'))
+    family.update(paired_shift(means, index, vae, 'drvvae', 'vae'))
+    return family
 
 
 def find_families(top_idx, top_val, x, clip_of, kinds, keys, cfg, n_latents):
-    """Families of 'min_size'..'max_size' latents with their copy / VAE tests (BH over families)."""
+    """Families of ``min_size`` to ``max_size`` latents with their paired tests, BH-corrected over families."""
     active, centroids = latent_centroids(top_idx, top_val, x, n_latents, cfg.min_fire)
     labels = spectral_families(centroids, cfg.knn, max(len(active) // cfg.per_cluster, cfg.min_clusters))
     kinds, keys = np.asarray(kinds), np.asarray(keys)
-    token_kind = kinds[clip_of]
     index, copies, vae = driver_pairs(kinds, keys)
     families = []
-    for c in np.unique(labels):
-        ii = np.where(labels == c)[0]
-        if not cfg.min_size <= len(ii) <= cfg.max_size:
-            continue
-        r2, order, s, ev3 = manifoldness(centroids[ii])
-        members = [int(active[q]) for q in ii[order]]
-        total = member_activations(top_idx, top_val, members).sum(1)
-        on = total > 0
-        fam = dict(members=members, order=s.tolist(), manifold_r2=r2, ev3=ev3, fire=float(on.mean()),
-                   fire_by_class={k: float(on[token_kind == k].mean()) for k in KINDS if (token_kind == k).any()})
-        cm = clip_means(total, clip_of, len(kinds))
-        fam.update(paired_shift(cm, index, copies, 'copy', 'gen'))
-        fam.update(paired_shift(cm, index, vae, 'drvvae', 'vae'))
-        families.append(fam)
+    for label in np.unique(labels):
+        ii = np.where(labels == label)[0]
+        if cfg.min_size <= len(ii) <= cfg.max_size:
+            r2, order, s, ev3 = manifoldness(centroids[ii])
+            members = [int(active[q]) for q in ii[order]]
+            families.append(describe_family(members, s, r2, ev3, top_idx, top_val, clip_of, kinds,
+                                            index, copies, vae))
     for tag in ('gen', 'vae'):
-        for fam, q in zip(families, bh([f[f'{tag}_p'] for f in families])):
-            fam[f'{tag}_q'] = float(q)
+        for family, q in zip(families, bh([f[f'{tag}_p'] for f in families])):
+            family[f'{tag}_q'] = float(q)
     families.sort(key=lambda f: -f['manifold_r2'])
     return dict(families=families, n_active=int(len(active)))

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -27,7 +29,6 @@ def test_bank_files_filter_kinds_and_approval(tmp_path):
     names = [p.name for p in T.bank_files(tmp_path, approved={'a', 'c'})]
     assert names == ['ai__a.npz', 'drv__d.npz', 'live__c.npz']
     assert T.kind_key(tmp_path / 'copy__x__y.npz') == ('copy', 'x__y')
-    assert [p.name for p in T.bank_files(tmp_path, listing=['live__c.npz'])] == ['live__c.npz']
 
 
 def test_record_round_trip_and_block_choice(tmp_path):
@@ -40,12 +41,6 @@ def test_record_round_trip_and_block_choice(tmp_path):
     assert T.normalised_labels(rec)[0].tolist() == [0, 0.5, 0.5, 0.5]
 
 
-def test_approved_keys():
-    items = [dict(id='a', set='ai'), dict(id='b', set='live'), dict(id='c', set='live'), dict(id='d', set='trend')]
-    votes = {'a': {'r': {'label': 'ai'}}, 'b': {'r': {'label': 'bad'}}, 'd': {'r': {'label': 'ai'}}}
-    assert T.approved_keys(items, votes, ['bad']) == {'a'}
-
-
 def test_sae_trains_on_cpu_and_round_trips(tmp_path):
     torch = pytest.importorskip('torch')
     from ai_eve.latents import sae as S
@@ -53,13 +48,12 @@ def test_sae_trains_on_cpu_and_round_trips(tmp_path):
     rng = np.random.default_rng(0)
     raw = rng.normal(size=(512, 16)).astype(np.float32) * 3 + 1
     mu, sd = S.standardisation(raw)
-    model = S.train_sae((raw - mu) / sd, 32, 4, 60, 64, 1e-2, seed=0, device='cpu')
+    cfg = SimpleNamespace(n_latents=32, k=4, steps=60, batch=64, lr=1e-2, seed=0)
+    model = S.train_sae((raw - mu) / sd, cfg, device='cpu')
     norms = model.dec.weight.data.norm(dim=0)
     assert torch.allclose(norms, torch.ones_like(norms), atol=1e-5)
     x, idx, val = S.topk_codes(model, raw[:10], mu, sd, 'cpu')
     assert idx.shape == (10, 4) and (val >= 0).all() and x.shape == (10, 16)
-    dense = S.dense_codes(model, raw[:10], mu, sd, 'cpu')
-    assert ((dense > 0).sum(1) <= 4).all()
     S.save_sae(tmp_path / 'sae.pt', model, mu, sd)
     back, mu2, _ = S.load_sae(tmp_path / 'sae.pt', 4, 'cpu')
     assert np.array_equal(mu2, mu)
