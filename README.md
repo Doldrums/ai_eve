@@ -2,18 +2,20 @@
 
 **Trend or Slop? AI-Generated Video Forensics from Latents to Pixels.** Code for the AI-EVE detector of generated dance clips.
 
+[![We study AI-generated video where the motion is known](../../raw/assets/01_teaser.png)](#how-ai-eve-works)
+
 AI-EVE answers one question about a clip from the feed: *is it presumably AI-generated?* It reads the raw file in several branches:
 a frozen appearance probe, laws of image formation measured in pixels, and families of latents found inside open animation models.
 A logistic fusion turns them into one score, and two thresholds frozen in advance turn the score into a verdict.
 
-[![AI-EVE reads one clip in five branches for the verdict and one branch for the trend](../../raw/assets/11_aieve_framework.png)](#how-ai-eve-works)
-
-[How AI-EVE works](#how-ai-eve-works) · [Quick start](#quick-start) ·
+[How AI-EVE works](#how-ai-eve-works) · [Data](#data) · [Quick start](#quick-start) ·
 [Training version 7.3](#training-version-73) · [Layout](#layout) · [Contributing](CONTRIBUTING.md)
 
 ## How AI-EVE works
 
-[![Families of latents ordered by motion, light and time in five animation models](../../raw/assets/09_latent_manifolds.png)](#latent-families)
+[![AI-EVE reads one clip in five branches for the verdict and in one branch for the trend](../../raw/assets/02_framework.png)](#how-ai-eve-works)
+
+[![Families of latents ordered by motion, light and time in five animation models](../../raw/assets/03_latents.png)](#how-ai-eve-works)
 
 **Latent families.** We feed clips through open animation models (MTVCrafter, Wan-Animate-2, SteadyDancer, SCAIL-2, MimicMotion)
 and keep 384 tokens of one block at the last denoising step. A TopK sparse autoencoder per model splits the tokens into latents,
@@ -21,7 +23,7 @@ and spectral clustering of the latents gives families. A family enters the detec
 its activity rises in at least 70 % of the pairs, by at least 0.5, with a Benjamini–Hochberg q below 0.05, and the VAE alone does not explain it.
 Version 7.3 uses the seven families of MTVCrafter that pass this test, averaged over ten global motion deciles so that a clip's amount of motion does not stand in for the family.
 
-[![A copy is sharper than its source in 60 to 89 % of the pairs](../../raw/assets/10_pixel_laws.png)](#pixel-laws)
+[![A copy is sharper than its source in 60 to 89 % of the pairs](../../raw/assets/04_pixel_laws.png)](#how-ai-eve-works)
 
 **Laws of image formation.** Measured on the person, from DWPose joints: how the edge width of the body changes between high- and low-motion frames
 (`ew_hi`, `blur_hilo_ew`, `blur_slope_ew`). A camera blurs a moving limb; a generator often does not.
@@ -33,25 +35,30 @@ Missing values are filled with the median of live clips. Inside each cell of sou
 so neither the dataset of origin nor the file format can carry the label. T1 and T5 are the 90th percentile, over an account bootstrap,
 of the 99th and 95th percentiles of out-of-fold live scores.
 
+## Data
+
+[![How FEED is collected and extended](../../raw/assets/05_feed_collection.png)](#data)
+
+FEED pairs a verifiable setup with clips from the feed. A new trend is added from its sound page, new platform clips from an account,
+and new copies from an animation model applied to the same sources.
+
+[![FEED is the only dataset that pairs a verifiable setup with clips from the feed](../../raw/assets/06_related_map.png)](#data)
+
 ## Quick start
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[backbones,pose]'
-cp configs/paths.yaml configs/paths.local.yaml   # set the weights, data and cache directories
+export AI_EVE_DATA=/path/to/data AI_EVE_WORK=/path/to/work AI_EVE_MODELS=/path/to/models
 ```
 
-Weights are not in the source tree. They live in a separate directory, `ai_eve_weights/`, with a `SHA256SUMS` file;
-point `AI_EVE_WEIGHTS` at it or set `weights:` in `configs/paths.yaml`.
+Clips, features and weights stay outside the source tree; `configs/v73.yaml` builds every path from these three variables.
 
 ## Training version 7.3
 
 ```sh
-# 1. training list: our clips, the trend corpus and six external datasets, test accounts excluded
 ai-eve v73 lists --out $AI_EVE_WORK/v73/train.tsv
-# 2. inputs per clip: DINOv3, V-JEPA 2, DWPose + blur, MTVCrafter token bank -> latent families
 ai-eve v73 features --list $AI_EVE_WORK/v73/train.tsv
-# 3. fit, freeze (pickle + sha256) and score
 python scripts/train_v73.py --config configs/v73.yaml
 python scripts/score_v73.py --model $AI_EVE_MODELS/model_v73.pkl --list clips.tsv
 ```
