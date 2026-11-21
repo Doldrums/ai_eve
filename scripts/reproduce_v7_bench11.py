@@ -70,7 +70,10 @@ def pose_stage(rows, work: Path, cfg: dict) -> None:
         target = work / 'pose' / f'{key}.npz'
         if target.exists() or target.with_suffix('.skip').exists():
             continue
-        sessions = sessions or load_sessions(cfg['dwpose_dir'])
+        if sessions is None:
+            sessions = load_sessions(cfg['dwpose_dir'])
+            if 'CUDAExecutionProvider' not in sessions[0].get_providers():
+                log('warning: DWPose runs on the CPU; its keypoints differ from the frozen CUDA run')
         try:
             pose = extract_pose(path, POSE_WIDTH, POSE_SECONDS, model_dir=cfg['dwpose_dir'], sessions=sessions)
         except Exception as exc:
