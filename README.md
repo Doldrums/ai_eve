@@ -8,7 +8,7 @@ AI-EVE answers one question about a clip from the feed: *is it presumably AI-gen
 a frozen appearance probe, laws of image formation measured in pixels, and families of latents found inside open animation models.
 A logistic fusion turns them into one score, and two thresholds frozen in advance turn the score into a verdict.
 
-[How AI-EVE works](#how-ai-eve-works) · [Data](#data) · [Quick start](#quick-start) ·
+[How AI-EVE works](#how-ai-eve-works) · [Data](#data) · [Quick start](#quick-start) · [Reproduce](#reproduce) ·
 [Training version 7.3](#training-version-73) · [Layout](#layout) · [Contributing](CONTRIBUTING.md)
 
 ## How AI-EVE works
@@ -49,10 +49,23 @@ and new copies from an animation model applied to the same sources.
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[backbones,pose]'
-export AI_EVE_DATA=/path/to/data AI_EVE_WORK=/path/to/work AI_EVE_MODELS=/path/to/models
+export AI_EVE_DATA=/path/to/data AI_EVE_WORK=/path/to/work AI_EVE_MODELS=/path/to/models AI_EVE_WEIGHTS=/path/to/weights
+export AI_EVE_DWPOSE=/path/to/dwpose AI_EVE_WAN_VAE=/path/to/wan_vae
 ```
 
-Clips, features and weights stay outside the source tree; `configs/v73.yaml` builds every path from these three variables.
+Clips, features and weights stay outside the source tree; the configurations build every path from these variables.
+
+## Reproduce
+
+```sh
+python scripts/reproduce_v7_bench11.py --list /path/to/batch11.tsv
+```
+
+```
+- AUC 0.999 [0.998, 1.000]
+- AI clips above T1: 69 of 72 = 96 %; above T5: 70 = 97 %
+- live above T1: 0 of 97 = 0.0 %; above T5: 1 = 1.0 %
+```
 
 ## Training version 7.3
 
@@ -70,7 +83,7 @@ src/ai_eve/data/        clip lists, video reading
 src/ai_eve/features/    DINOv3, V-JEPA 2, DWPose, blur
 src/ai_eve/latents/     token banks of animation models, TopK SAE, families, paired tests
 src/ai_eve/models/      version 7.3: training list, fusion, thresholds, scoring
-scripts/                train_v73.py, score_v73.py, check_repository.py
+scripts/                reproduce_v7_bench11.py, train_v73.py, score_v73.py, check_repository.py
 configs/                paths and training settings
 tests/unit/             tests on small authored fixtures, no GPU and no downloads
 ```
