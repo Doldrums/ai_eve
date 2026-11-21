@@ -99,7 +99,7 @@ def blur_clip(job) -> None:
 
 
 def blur_stage(rows, work: Path, cfg: dict) -> None:
-    with ProcessPoolExecutor(cfg['cpus']) as pool:
+    with ProcessPoolExecutor(cfg['cpus'], mp_context=mp.get_context('spawn')) as pool:
         list(pool.map(blur_clip, [(k, p, work) for k, p in rows], chunksize=1))
 
 
