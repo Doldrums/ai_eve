@@ -1,1 +1,1 @@
-"""Detector version 7 (frozen): frame branches, VAE rhythm and the fusion."""
+"""Frozen version 7 of the detector."""

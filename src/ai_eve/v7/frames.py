@@ -1,9 +1,4 @@
-"""Frame branches of version 7 on the 60 crops of ``ai_eve.data.crops``.
-
-ResNet-50: mean logit over 12 frames x 5 crops x the three det4g models (bfloat16
-autocast, channels last). DINOv2-L: CLS token and patch-token mean of hidden layer
-12, averaged over the crops, [2048] stored as float16.
-"""
+"""ResNet-50 and DINOv2-L features of the 60 crops of a clip."""
 
 from __future__ import annotations
 
@@ -36,7 +31,7 @@ def load_resnets(weight_files: list[str], device: str = 'cuda') -> list:
 
 
 def resnet_score(nets: list, crops: np.ndarray, device: str = 'cuda') -> dict:
-    """crops [60, 224, 224, 3] uint8 RGB -> dict(s = mean logit, per_model)."""
+    """Mean logit over crops and models, and the mean per model."""
     import torch
 
     with torch.no_grad():
@@ -53,7 +48,7 @@ def load_dinov2(model: str, device: str = 'cuda'):
 
 
 def dinov2_feature(net, crops: np.ndarray, device: str = 'cuda') -> np.ndarray:
-    """crops [60, 224, 224, 3] uint8 RGB -> float16 [2048] of layer 12."""
+    """Crop mean of the CLS token and patch-token mean of hidden layer 12, as float16."""
     import torch
 
     with torch.no_grad():

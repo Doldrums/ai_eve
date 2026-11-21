@@ -7,7 +7,7 @@ from ai_eve.v7 import rhythm as R
 def period4_table(amp=0.2, noise=0.0, seed=0):
     rng = np.random.default_rng(seed)
     E = np.ones((R.K, R.W)) + noise * rng.normal(size=(R.K, R.W))
-    E += amp * (np.arange(R.K) % 4 == 0)[:, None]               # windows starting on the latent grid
+    E += amp * (np.arange(R.K) % 4 == 0)[:, None]
     return E
 
 
@@ -34,5 +34,5 @@ def test_segment_start_and_size_cap():
     assert R.segment_start('mid', 300, 12) == 150 - 18 - 12
     assert R.segment_start('mid', 20, 12) == 0
     assert R.cap_size(1920, 1080) == (480, 848)
-    assert R.cap_size(360, 640) == (640, 352)                 # 22.5 rounds to 22 multiples of 16
+    assert R.cap_size(360, 640) == (640, 352)
     assert R.resize_frames([np.zeros((360, 640, 3), np.uint8)])[0].shape == (352, 640, 3)

@@ -1,28 +1,5 @@
-# Locations outside the source tree used by the shared pose and blur modules.
-# Each entry can be overridden by AI_EVE_<KEY> (upper case), for example
-# AI_EVE_WORK_DIR=/scratch/me/ai_eve_work. A different file can be named with
-# AI_EVE_PATHS. "~" and ${VAR} are expanded.
-
-work_dir: ~/cv801/ai_eve_work                    # caches and outputs written by scripts
-dwpose_dir: ~/cv801/data/gen_pack/tools/models/DWPose   # yolox_l.onnx, dw-ll_ucoco_384.onnx
-
-# Version 7 reproduction (scripts/reproduce_v7_bench11.py). AI_EVE_WEIGHTS, when set,
-# takes precedence: the weights are read from $AI_EVE_WEIGHTS/v7.
-weights_v7: ~/cv801/ai_eve_weights/v7            # probe, fusion, thresholds, det4g ResNet-50 (SHA256SUMS)
-dinov2_model: ~/hf_home/hub/models--facebook--dinov2-large/snapshots/47b73eefe95e8d44ec3623f8890bd894b6ea2d6c
-wan_vae_dir: ~/hf_home/hub/models--Wan-AI--Wan2.2-Animate-2-14B-Distilled-Diffusers/snapshots/59e4141466bcb1bf9733eca1bc78be6891c9fbdf/vae
-ffmpeg: ~/bin/ffmpeg                             # x264 re-encode of the rhythm segments
-
-bench11:
-  clip_list: ~/cv801/runs/b11/batch11.tsv        # key <tab> video path
-  keep: ~/cv801/runs/b11/keep.json               # screening; slop_secondary = reported apart
-  roles: ~/cv801/runs/b11/roles.json             # test_live accounts
-  pages: ~/cv801/runs/b11/pages                  # TikTok page dumps, source of the AI label
-  reference: ~/cv801/runs/b11/result.json        # scores of the frozen research run (comparison)
-
-# Features the research runs computed for batch 11 (read only with --reuse-cached).
-legacy:
-  blur: ~/cv801/runs/pairphys/meas_b11
-  rhythm: ~/cv801/runs/rhythm/scan
-  dino: ~/cv801/runs/det5/featL
-  resnet: ~/cv801/runs/b11/det4g.json
+work_dir: ${AI_EVE_WORK}
+dwpose_dir: ${AI_EVE_DWPOSE}
+wan_vae_dir: ${AI_EVE_WAN_VAE}
+dinov2_model: facebook/dinov2-large
+ffmpeg: ffmpeg

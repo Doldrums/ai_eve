@@ -37,7 +37,7 @@ def test_body_scale_from_torso_and_missing_torso():
 
 def test_blur_stats_keys_and_sample_count():
     kp = standing_pose(30, dx=0.5)
-    kp[:, :, 0] += (np.arange(30) % 4)[:, None] * 2.0             # alternate the speed so quartiles differ
+    kp[:, :, 0] += (np.arange(30) % 4)[:, None] * 2.0
     out = B.blur_stats(limb_frames(kp), kp, B.body_scale(kp))
     assert out['n_blur'] >= B.MIN_SAMPLES
     for key in ('ew_hi', 'ew_lo', 'blur_hilo_ew', 'blur_slope_ew', 'blur_corr_ew', 'lg_hi', 'limb_speed_p90'):
@@ -61,4 +61,4 @@ def test_measure_blur_aligns_lengths_and_reports_missing_torso():
 
 def test_spearman_handles_constant_input():
     assert B.spearman([1, 2, 3], [3, 2, 1]) == -1.0
-    assert np.isnan(B.spearman([5.0], [3.0]))                  # one sample: no rank spread
+    assert np.isnan(B.spearman([5.0], [3.0]))

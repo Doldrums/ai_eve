@@ -1,10 +1,4 @@
-"""DWPose whole-body keypoints with ONNX Runtime (YOLOX-L person boxes + RTMPose
-``dw-ll_ucoco_384``), ported from the DWPose ONNX inference code (Apache-2.0).
-
-``extract_pose`` tracks one person through the working frames of a clip: the
-largest box of the first frame with a detection, then the box nearest to the
-previous one. The first 23 keypoints (body + feet, COCO-WholeBody order) are kept.
-"""
+"""DWPose body and foot keypoints with ONNX Runtime, ported from the Apache-2.0 DWPose ONNX code."""
 
 from __future__ import annotations
 
@@ -22,7 +16,6 @@ POSE_MEAN = np.array([123.675, 116.28, 103.53])
 POSE_STD = np.array([58.395, 57.12, 57.375])
 
 
-# ---------------------------------------------------------------- detector (pure parts)
 def nms(boxes: np.ndarray, scores: np.ndarray, thr: float) -> list[int]:
     x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
     areas = (x2 - x1 + 1) * (y2 - y1 + 1)
@@ -76,7 +69,7 @@ def letterbox(img: np.ndarray, size=DET_INPUT) -> tuple[np.ndarray, float]:
 
 
 def person_boxes(predictions: np.ndarray, ratio: float) -> np.ndarray:
-    """Decoded YOLOX predictions [N, 85] -> person boxes xyxy with score > 0.3."""
+    """Person boxes (x1, y1, x2, y2) with score above 0.3 from decoded YOLOX predictions."""
     boxes, scores = predictions[:, :4], predictions[:, 4:5] * predictions[:, 5:]
     xyxy = np.ones_like(boxes)
     xyxy[:, 0] = boxes[:, 0] - boxes[:, 2] / 2.
@@ -97,7 +90,6 @@ def inference_detector(session, img: np.ndarray) -> np.ndarray:
     return person_boxes(yolox_decode(out[0])[0], ratio)
 
 
-# ---------------------------------------------------------------- pose model (pure parts)
 def bbox_center_scale(bbox: np.ndarray, padding: float = 1.25):
     x1, y1, x2, y2 = bbox
     return np.array([x1 + x2, y1 + y2]) * 0.5, np.array([x2 - x1, y2 - y1]) * padding
@@ -109,7 +101,7 @@ def fix_aspect(scale: np.ndarray, aspect: float) -> np.ndarray:
 
 
 def warp_matrix(center: np.ndarray, scale: np.ndarray, size: tuple[int, int]) -> np.ndarray:
-    """Affine map of the box (rotation 0) onto the model input of size (w, h)."""
+    """Affine map of the box onto a model input of size (w, h)."""
     dst_w, dst_h = size
     src = np.zeros((3, 2), dtype=np.float32)
     dst = np.zeros((3, 2), dtype=np.float32)
@@ -125,7 +117,7 @@ def warp_matrix(center: np.ndarray, scale: np.ndarray, size: tuple[int, int]) ->
 
 
 def pose_input(img: np.ndarray, bbox: np.ndarray, size: tuple[int, int]):
-    """(normalised crop [h, w, 3] float64, center, scale) of one box."""
+    """Normalised crop of one box with the box centre and scale."""
     center, scale = bbox_center_scale(np.asarray(bbox, dtype=float))
     scale = fix_aspect(scale, size[0] / size[1])
     crop = cv2.warpAffine(img, warp_matrix(center, scale, size), (int(size[0]), int(size[1])),
@@ -134,7 +126,7 @@ def pose_input(img: np.ndarray, bbox: np.ndarray, size: tuple[int, int]):
 
 
 def simcc_decode(simcc_x: np.ndarray, simcc_y: np.ndarray, split_ratio: float = 2.0):
-    """SimCC maxima -> (keypoints [N, K, 2] in input pixels, scores [N, K])."""
+    """Keypoints in input pixels and their scores from the SimCC maxima."""
     N, K, _ = simcc_x.shape
     sx, sy = simcc_x.reshape(N * K, -1), simcc_y.reshape(N * K, -1)
     locs = np.stack((np.argmax(sx, 1), np.argmax(sy, 1)), -1).astype(np.float32)
@@ -145,7 +137,7 @@ def simcc_decode(simcc_x: np.ndarray, simcc_y: np.ndarray, split_ratio: float = 
 
 
 def inference_pose(session, bbox: np.ndarray, img: np.ndarray):
-    """Keypoints [K, 2] in image pixels and scores [K] of the person in ``bbox``."""
+    """Keypoints in image pixels and scores of the person in the box."""
     h, w = session.get_inputs()[0].shape[2:]
     size = (w, h)
     crop, center, scale = pose_input(img, bbox, size)
@@ -155,19 +147,17 @@ def inference_pose(session, bbox: np.ndarray, img: np.ndarray):
     return kps[0] / size * scale + center - scale / 2, scores[0]
 
 
-# ---------------------------------------------------------------- tracking (pure)
 def pick_box(boxes: np.ndarray, prev: np.ndarray | None) -> np.ndarray:
-    """Largest box when nothing is tracked yet, else the box whose centre is nearest."""
+    """Largest box when nothing is tracked yet, else the box nearest to the previous one."""
     if prev is None:
         return boxes[int(((boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])).argmax())]
     centres = (boxes[:, :2] + boxes[:, 2:]) / 2
     return boxes[int(np.linalg.norm(centres - (prev[:2] + prev[2:]) / 2, axis=1).argmin())]
 
 
-# ---------------------------------------------------------------- sessions and clips (side effects)
 @lru_cache(maxsize=4)
 def load_sessions(model_dir: str, gpu_gb: float = 2.4, device_id: int = 0):
-    """(detector, pose) ONNX Runtime sessions; CUDA when available, else CPU."""
+    """Detector and pose sessions on CUDA when available, else on the CPU."""
     import onnxruntime as ort
 
     options = ort.SessionOptions()
@@ -182,8 +172,7 @@ def load_sessions(model_dir: str, gpu_gb: float = 2.4, device_id: int = 0):
 
 
 def track_frames(det, pose, frames) -> tuple[list[np.ndarray], list[int], tuple[int, int] | None]:
-    """frames: iterable of (index, BGR frame) -> (keypoints per frame [23, 3], indices, (H, W)).
-    A frame without a detection gets zeros."""
+    """Keypoints [23, 3] per frame (zeros without a detection), frame indices and frame size."""
     kps, fidx, prev, size = [], [], None, None
     for i, frame in frames:
         size = frame.shape[:2]
@@ -200,9 +189,7 @@ def track_frames(det, pose, frames) -> tuple[list[np.ndarray], list[int], tuple[
 
 def extract_pose(video_path: str, width: int | None = 540, max_seconds: float | None = 20, *,
                  model_dir: str, sessions=None) -> dict:
-    """DWPose track of a clip: dict(kp=[T, 23, 3] float32, fidx=[T], fps_eff, H, W).
-
-    ``sessions`` = load_sessions(model_dir) can be passed to reuse them."""
+    """Pose track of the largest person of a clip: kp [T, 23, 3], fidx, fps_eff, H, W."""
     det, pose = sessions or load_sessions(str(model_dir))
     kps, fidx, size = track_frames(det, pose, iter_frames(video_path, width, max_seconds))
     if not kps:

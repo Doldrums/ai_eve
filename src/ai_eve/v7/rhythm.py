@@ -1,10 +1,4 @@
-"""VAE rhythm (arXiv 2611.21114, eq. 1 and sec. 3.1) with the frozen Wan 4x causal VAE.
-
-A segment of 36 frames gives 24 windows of 13 frames shifted by one frame; each is
-encoded and decoded and its per-frame reconstruction error fills ``E [24, 13]``.
-Version 7: mode ``m23`` (x264 crf 23 at native fps), short side capped at 480,
-segments at the start and the middle, Ppk, C4 and amp averaged over the two.
-"""
+"""Period-4 rhythm of Wan VAE reconstruction errors over shifted 13-frame windows."""
 
 from __future__ import annotations
 
@@ -20,12 +14,12 @@ from ai_eve.data.video import frame_count, read_span
 K, W = 24, 13
 NEED = K + W - 1
 SEGMENTS = ('0', 'mid')
-PRE_ROLL = 12          # frames encoded before a middle segment and dropped after the re-encode
+PRE_ROLL = 12
 CAP = 480
 
 
 def profile(E: np.ndarray) -> np.ndarray:
-    """Phase residual r [K] of an error table E [K, W]."""
+    """Phase residual of an error table E [K, W]."""
     kn, wn = E.shape
     total, count = np.zeros(kn + wn - 1), np.zeros(kn + wn - 1)
     for k in range(kn):
@@ -58,7 +52,7 @@ def scores(E: np.ndarray) -> dict:
 
 
 def aggregate(tables: list[np.ndarray]) -> dict | None:
-    """Mean Ppk, C4, amp over the start and middle segments; None unless both exist."""
+    """Mean Ppk, C4 and amp of the start and middle segments, None unless both exist."""
     if len(tables) != 2:
         return None
     xs = [scores(E) for E in tables]
@@ -70,7 +64,7 @@ def segment_start(seg: str, total: int, pre: int) -> int:
 
 
 def cap_size(h: int, w: int, cap: int = CAP) -> tuple[int, int]:
-    """(w, h) with the short side at most ``cap``, both rounded to multiples of 16."""
+    """Width and height with the short side at most cap, rounded to multiples of 16."""
     sc = min(1.0, cap / min(h, w))
     return max(16, int(round(w * sc / 16)) * 16), max(16, int(round(h * sc / 16)) * 16)
 
@@ -84,7 +78,7 @@ def resize_frames(frames: list[np.ndarray], cap: int = CAP) -> list[np.ndarray]:
 
 
 def reencode_crf23(frames: list[np.ndarray], fps: float, ffmpeg: str, tmp_root: str | None = None) -> list[np.ndarray]:
-    """x264 crf 23 (preset medium, 4 threads, yuv420p) at native fps, decoded back with OpenCV."""
+    """Frames after an x264 crf 23 round trip at the source frame rate."""
     h, w = frames[0].shape[:2]
     with tempfile.TemporaryDirectory(dir=tmp_root) as d:
         out_path = os.path.join(d, 'x.mp4')
@@ -117,7 +111,7 @@ def load_vae(vae_dir: str):
 
 
 def scan(vae, frames: list[np.ndarray], batch: int = 2) -> np.ndarray:
-    """Error table E [K, W] of 36 BGR frames (float16 VAE, MSE per output frame)."""
+    """Per-frame reconstruction error of each 13-frame window of 36 BGR frames."""
     import torch
 
     with torch.no_grad():
@@ -132,7 +126,7 @@ def scan(vae, frames: list[np.ndarray], batch: int = 2) -> np.ndarray:
 
 
 def scan_segment(vae, path: str, seg: str, ffmpeg: str, tmp_root: str | None = None) -> tuple[dict | None, str | None]:
-    """One m23 segment of a clip -> (dict(E, fps, n_frames, start, hw), None) or (None, reason)."""
+    """Error table of the start or middle segment of a clip, or None and the reason it is skipped."""
     pre = PRE_ROLL if seg == 'mid' else 0
     start = segment_start(seg, frame_count(path), pre)
     frames, fps, total = read_span(path, start, NEED + pre)

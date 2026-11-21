@@ -1,10 +1,4 @@
-"""Video decoding with OpenCV, as in the research readers.
-
-``read_frames`` is the working-frame reader of the pose and blur measurements
-(sources above 45 fps are halved); ``sample_frames`` takes the 12 evenly spaced
-frames of the frame branches (ResNet-50 and DINOv2); ``read_span`` reads the
-contiguous segments of the rhythm scan.
-"""
+"""Video decoding with OpenCV; sources above 45 fps are read at half rate."""
 
 from __future__ import annotations
 
@@ -18,12 +12,11 @@ HALVE_ABOVE_FPS = 45.0
 
 
 def frame_step(fps: float) -> int:
-    """Keep every second frame of sources above 45 fps."""
     return 2 if fps > HALVE_ABOVE_FPS else 1
 
 
 def working_size(h: int, w: int, width: int | None, max_width: int | None) -> tuple[int, int] | None:
-    """Target (width, height) of a frame, or None to keep it; heights are rounded to even."""
+    """Target (width, height) with an even height, or None to keep the frame size."""
     target = width or (max_width if (max_width and w > max_width) else None)
     if not target or w == target:
         return None
@@ -56,7 +49,6 @@ def iter_frames(path: str, width: int | None = None, max_seconds: float | None =
 
 def read_frames(path: str, width: int | None = None, max_seconds: float | None = None,
                 max_width: int | None = None) -> list[tuple[int, np.ndarray]]:
-    """All working frames as a list of (source frame index, BGR frame)."""
     return list(iter_frames(path, width, max_seconds, max_width))
 
 
@@ -69,21 +61,27 @@ def video_info(path: str) -> dict:
     return info
 
 
+def frame_count(path: str) -> int:
+    cap = cv2.VideoCapture(str(path))
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+    return n
+
+
 def even_indices(n_frames: int, count: int = 12) -> list[int]:
-    """``count`` frame indices evenly spaced inside the clip, both ends excluded."""
+    """Evenly spaced frame indices with both ends of the clip excluded."""
     return np.linspace(0, n_frames - 1, count + 2).round().astype(int)[1:-1].tolist()
 
 
 def sample_frames(path: str, count: int = 12) -> list[np.ndarray] | None:
-    """The ``count`` evenly spaced BGR frames at native size, or None if the clip is too short."""
-    cap = cv2.VideoCapture(str(path))
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    """Evenly spaced BGR frames at native size, or None when the clip is shorter than count."""
+    n = frame_count(path)
     if n < count:
-        cap.release()
         return None
     wanted = set(even_indices(n, count))
-    last, out, index = max(wanted), [], 0
-    while index <= last:
+    cap = cv2.VideoCapture(str(path))
+    out = []
+    for index in range(max(wanted) + 1):
         if index in wanted:
             ok, frame = cap.read()
             if not ok:
@@ -91,13 +89,12 @@ def sample_frames(path: str, count: int = 12) -> list[np.ndarray] | None:
             out.append(frame)
         elif not cap.grab():
             break
-        index += 1
     cap.release()
     return out if len(out) == count else None
 
 
 def read_span(path: str, start: int, count: int) -> tuple[list[np.ndarray], float, int]:
-    """``count`` consecutive BGR frames from ``start``; returns (frames, fps, total frames)."""
+    """Consecutive BGR frames from start, the source fps and the total frame count."""
     cap = cv2.VideoCapture(str(path))
     fps = cap.get(cv2.CAP_PROP_FPS) or DEFAULT_FPS
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -111,10 +108,3 @@ def read_span(path: str, start: int, count: int) -> tuple[list[np.ndarray], floa
         index += 1
     cap.release()
     return out, fps, total
-
-
-def frame_count(path: str) -> int:
-    cap = cv2.VideoCapture(str(path))
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    cap.release()
-    return n

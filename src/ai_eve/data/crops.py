@@ -1,9 +1,4 @@
-"""Input crops of the frame branches (pure functions of decoded frames).
-
-A frame is resized to width 540, padded by reflection to height 800 if shorter,
-cut to the central 448 x 800 window and converted to RGB; five 224 x 224 crops
-are taken from it (left, centre, right in the middle row, centre top and bottom).
-"""
+"""Five 224-pixel crops of the central 448 x 800 window of a frame resized to width 540."""
 
 from __future__ import annotations
 
@@ -13,11 +8,11 @@ import numpy as np
 WIDTH = 540
 WINDOW_H, WINDOW_W, WINDOW_X = 800, 448, 46
 CROP = 224
-CROP_ORIGINS = ((60, 112), (288, 112), (516, 112), (288, 0), (288, 224))   # (y, x)
+CROP_ORIGINS = ((60, 112), (288, 112), (516, 112), (288, 0), (288, 224))
 
 
 def window_540(frame: np.ndarray) -> np.ndarray:
-    """BGR frame -> RGB window [800, 448, 3] of the width-540 frame."""
+    """RGB window [800, 448, 3] of a BGR frame, padded by reflection when shorter."""
     h, w = frame.shape[:2]
     scale = WIDTH / w
     interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
@@ -36,5 +31,5 @@ def five_crops(window: np.ndarray) -> list[np.ndarray]:
 
 
 def clip_crops(frames: list[np.ndarray]) -> np.ndarray:
-    """[frames * 5, 224, 224, 3] uint8 RGB, frame-major as in the research runs."""
+    """Crops of all frames, frame-major, as uint8 [5 * frames, 224, 224, 3]."""
     return np.ascontiguousarray(np.stack([c for f in frames for c in five_crops(window_540(f))]))

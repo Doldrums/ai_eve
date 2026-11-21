@@ -11,7 +11,7 @@ def test_nms_and_person_filter():
     pred[0, :4] = [20, 20, 10, 10]
     pred[0, 4:] = [0.9, 0.9]
     pred[1, :4] = [80, 80, 10, 10]
-    pred[1, 4:] = [0.9, 0.2]                                    # below the person score
+    pred[1, 4:] = [0.9, 0.2]
     assert P.person_boxes(pred, 0.5).tolist() == [[30, 30, 50, 50]]
 
 

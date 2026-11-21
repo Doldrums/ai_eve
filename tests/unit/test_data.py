@@ -4,28 +4,31 @@ import pytest
 
 from ai_eve.data import clips as C
 from ai_eve.data import video as V
-from ai_eve.data.paths import apply_overrides, expand, resolve
-
-RAW = dict(work_dir='${SCRATCH}/work', dwpose_dir='~/dw', nested=dict(a='x'))
+from ai_eve.data.paths import Paths, expand, load_paths, resolve
 
 
-def test_paths_expand_home_variables_and_env_overrides():
-    env = dict(HOME='/home/u', SCRATCH='/scratch', AI_EVE_DWPOSE_DIR='/m/dw')
-    raw = {k: v for k, v in RAW.items() if k != 'nested'}
-    p = resolve(raw, env)
-    assert str(p.work_dir) == '/scratch/work' and str(p.dwpose_dir) == '/m/dw'
-    assert str(resolve(raw, dict(HOME='/h', SCRATCH='/s')).dwpose_dir) == '/h/dw'
-    assert expand('$HOME/x', {'HOME': '/h'}) == '/h/x'
-    assert apply_overrides(RAW, {'AI_EVE_NESTED__A': 'y'})['nested'] == {'a': 'y'}
+def test_expand_substitutes_variables_and_home():
+    env = dict(HOME='/u', AI_EVE_WORK='/scratch')
+    assert expand('${AI_EVE_WORK}/v7', env) == '/scratch/v7'
+    assert expand('~/x', env) == '/u/x'
+    assert str(resolve('${AI_EVE_WORK}', env)) == '/scratch'
+    with pytest.raises(ValueError, match='AI_EVE_DWPOSE is not set'):
+        expand('${AI_EVE_DWPOSE}', env)
 
 
-def test_paths_validation_rejects_unknown_and_missing_keys():
+def test_paths_validation():
+    good = dict(work_dir='${AI_EVE_WORK}', dwpose_dir='/m', wan_vae_dir='/v', dinov2_model='m', ffmpeg='ffmpeg')
+    assert Paths.model_validate(good).work_dir == '${AI_EVE_WORK}'
+    with pytest.raises(ValueError, match='only'):
+        Paths.model_validate(dict(good, work_dir='${HOME}/work'))
     with pytest.raises(ValueError):
-        resolve(RAW, {})
+        Paths.model_validate(dict(good, extra='x'))
     with pytest.raises(ValueError):
-        resolve({'work_dir': '/w'}, {})
-    with pytest.raises(ValueError):
-        resolve(['not', 'a', 'mapping'], {})
+        Paths.model_validate({k: v for k, v in good.items() if k != 'ffmpeg'})
+
+
+def test_repository_paths_config_is_valid():
+    assert load_paths().dinov2_model
 
 
 def test_clip_list_and_key_parts():
@@ -71,7 +74,7 @@ def test_reader_halves_60_fps_and_resizes_to_even_height(tmp_path):
     frames = V.read_frames(str(f), width=32)
     assert [i for i, _ in frames] == list(range(0, 30, 2))
     assert frames[0][1].shape == (24, 32, 3)
-    assert len(V.read_frames(str(f), max_seconds=0.2)) == 6          # 0.2 s * 60 fps / 2
+    assert len(V.read_frames(str(f), max_seconds=0.2)) == 6
     assert V.video_info(str(f))['fps_eff'] == pytest.approx(30)
     assert V.working_size(100, 50, None, 40) == (40, 80) and V.working_size(100, 50, None, 60) is None
 
@@ -97,8 +100,8 @@ def test_window_pads_short_frames_and_crops_are_frame_major():
     assert c.shape == (60, 224, 224, 3) and c[4, 0, 0, 0] == 0 and c[5, 0, 0, 0] == 1
 
 
-def test_repository_paths_config_is_valid():
-    from ai_eve.data.paths import load_paths
-    p = load_paths(env={'HOME': '/h'})
-    assert str(p.dwpose_dir).startswith('/h/') and p.bench11 is not None and p.legacy is not None
-    assert str(load_paths(env={'HOME': '/h', 'AI_EVE_WORK_DIR': '/w'}).work_dir) == '/w'
+
+def test_batch_roles_are_read_from_the_list_directory(tmp_path):
+    (tmp_path / 'keep.json').write_text('{"slop_secondary": ["sec"]}')
+    (tmp_path / 'roles.json').write_text('{"test_live": ["a", "b"]}')
+    assert C.load_batch_roles(str(tmp_path)) == (['sec'], ['a', 'b'])

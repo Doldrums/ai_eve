@@ -1,17 +1,11 @@
-"""Motion blur against limb speed (pure functions of gray frames and a DWPose track).
-
-For every limb (forearms, shins) and frame, an intensity profile is sampled across
-the limb; its edge width ``ew`` should grow with the limb's speed across its own
-axis when the blur comes from a camera exposure. The statistics compare the
-fastest and slowest quarter of the samples.
-"""
+"""Motion blur across the limbs against limb speed, from gray frames and a pose track."""
 
 from __future__ import annotations
 
 import cv2
 import numpy as np
 
-LIMBS = ((7, 9), (8, 10), (13, 15), (14, 16))      # elbow-wrist, knee-ankle (COCO order)
+LIMBS = ((7, 9), (8, 10), (13, 15), (14, 16))
 TORSO = (5, 6, 11, 12)
 CONF = 0.3
 N_ALONG, N_ACROSS = 32, 25
@@ -27,69 +21,67 @@ def spearman(a, b) -> float:
 
 
 def body_scale(kp: np.ndarray) -> float:
-    """Three times the median shoulder-to-hip distance in pixels (at least 40);
-    NaN when fewer than 20 frames show the whole torso."""
+    """Three median shoulder-to-hip lengths (at least 40 px); NaN with fewer than 20 torso frames."""
     ok = (kp[:, list(TORSO), 2] > CONF).all(1)
     if ok.sum() < MIN_TORSO_FRAMES:
         return float('nan')
-    sh = kp[ok][:, [5, 6], :2].mean(1)
-    hip = kp[ok][:, [11, 12], :2].mean(1)
-    return float(max(3 * np.median(np.linalg.norm(sh - hip, axis=1)), MIN_SCALE))
+    shoulders = kp[ok][:, [5, 6], :2].mean(1)
+    hips = kp[ok][:, [11, 12], :2].mean(1)
+    return float(max(3 * np.median(np.linalg.norm(shoulders - hips, axis=1)), MIN_SCALE))
 
 
-def _limb_sample(g: np.ndarray, kp: np.ndarray, t: int, a: int, b: int, scale: float):
-    """(speed across the limb in sampling steps, edge width, log gradient energy, speed / scale)."""
+def limb_point(kp: np.ndarray, t: int, a: int, b: int) -> np.ndarray:
+    return kp[t, a, :2] + 0.8 * (kp[t, b, :2] - kp[t, a, :2])
+
+
+def limb_sample(g: np.ndarray, kp: np.ndarray, t: int, a: int, b: int, scale: float):
+    """Speed across the limb in sampling steps, edge width, log gradient energy and speed per scale."""
     half = 0.06 * scale
     step = 2 * half / (N_ACROSS - 1)
-    A, B = kp[t, a, :2], kp[t, b, :2]
-    d = B - A
+    start = kp[t, a, :2]
+    d = kp[t, b, :2] - start
     length = np.linalg.norm(d)
     if length < 0.08 * scale:
         return None
     e = d / length
     n = np.array([-e[1], e[0]])
-
-    def point(tt):
-        return kp[tt, a, :2] + 0.8 * (kp[tt, b, :2] - kp[tt, a, :2])
-
-    v = (point(t + 1) - point(t - 1)) / 2
-    s = np.linspace(0.45, 1.05, N_ALONG) * length
-    o = np.linspace(-half, half, N_ACROSS)
-    ones_c, ones_a = np.ones(N_ACROSS), np.ones(N_ALONG)
-    mx = (A[0] + np.outer(ones_c, s) * e[0] + np.outer(o, ones_a) * n[0]).astype(np.float32)
-    my = (A[1] + np.outer(ones_c, s) * e[1] + np.outer(o, ones_a) * n[1]).astype(np.float32)
+    v = (limb_point(kp, t + 1, a, b) - limb_point(kp, t - 1, a, b)) / 2
+    along = np.outer(np.ones(N_ACROSS), np.linspace(0.45, 1.05, N_ALONG) * length)
+    across = np.outer(np.linspace(-half, half, N_ACROSS), np.ones(N_ALONG))
+    mx = (start[0] + along * e[0] + across * n[0]).astype(np.float32)
+    my = (start[1] + along * e[1] + across * n[1]).astype(np.float32)
     if mx.min() < 1 or my.min() < 1 or mx.max() > g.shape[1] - 2 or my.max() > g.shape[0] - 2:
         return None
-    P = cv2.remap(g, mx, my, cv2.INTER_LINEAR)
-    dy = np.diff(P, axis=0)
-    rng = P.max(0) - P.min(0)
-    okc = rng > 12
-    if okc.sum() < 8:
+    profile = cv2.remap(g, mx, my, cv2.INTER_LINEAR)
+    dy = np.diff(profile, axis=0)
+    rng = profile.max(0) - profile.min(0)
+    ok = rng > 12
+    if ok.sum() < 8:
         return None
-    ew = float(np.median(np.abs(dy).max(0)[okc] / rng[okc]))
+    ew = float(np.median(np.abs(dy).max(0)[ok] / rng[ok]))
     lg = float(np.log((dy ** 2).mean() / step ** 2 + 1e-3))
     return abs(float(v @ n)) / step, ew, lg, float(np.linalg.norm(v)) / scale
 
 
-def blur_stats(gray_frames: list[np.ndarray], kp: np.ndarray, scale: float) -> dict:
-    """gray_frames: float32 gray frames; kp [T, 23, 3] (x, y, score); scale = body_scale(kp).
-
-    Keys: n_blur always; with at least 40 samples also ew_lo, ew_hi, blur_hilo_ew,
-    blur_slope_ew, blur_corr_ew, the same for ``lg``, blur_x_p90, limb_speed_p90."""
-    T = len(gray_frames)
-    X, EW, LG, SPD = [], [], [], []
+def limb_samples(gray_frames: list[np.ndarray], kp: np.ndarray, scale: float) -> list[tuple]:
+    samples = []
     for a, b in LIMBS:
-        for t in range(1, T - 1):
-            if not ((kp[t - 1:t + 2, a, 2] > CONF).all() and (kp[t - 1:t + 2, b, 2] > CONF).all()):
-                continue
-            sample = _limb_sample(gray_frames[t], kp, t, a, b, scale)
-            if sample is None:
-                continue
-            X.append(sample[0]); EW.append(sample[1]); LG.append(sample[2]); SPD.append(sample[3])
-    out = dict(n_blur=len(X))
-    if len(X) < MIN_SAMPLES:
+        for t in range(1, len(gray_frames) - 1):
+            if (kp[t - 1:t + 2, a, 2] > CONF).all() and (kp[t - 1:t + 2, b, 2] > CONF).all():
+                sample = limb_sample(gray_frames[t], kp, t, a, b, scale)
+                if sample is not None:
+                    samples.append(sample)
+    return samples
+
+
+def blur_stats(gray_frames: list[np.ndarray], kp: np.ndarray, scale: float) -> dict:
+    """Edge width and gradient energy of the fastest against the slowest quarter of limb samples."""
+    samples = limb_samples(gray_frames, kp, scale)
+    out = dict(n_blur=len(samples))
+    if len(samples) < MIN_SAMPLES:
         return out
-    X, EW, LG = np.array(X), np.log(np.array(EW) + 1e-4), np.array(LG)
+    X, EW, LG, SPD = (np.array(c) for c in zip(*samples))
+    EW = np.log(EW + 1e-4)
     q1, q3 = np.quantile(X, [0.25, 0.75])
     lo, hi = X <= q1, X >= q3
     for name, Y in (('ew', EW), ('lg', LG)):
@@ -102,10 +94,7 @@ def blur_stats(gray_frames: list[np.ndarray], kp: np.ndarray, scale: float) -> d
 
 
 def measure_blur(gray_frames: list[np.ndarray], pose: dict) -> dict:
-    """Blur record of one clip from uint8 gray working frames and its pose track.
-
-    Returns {} when the torso is visible in fewer than 20 frames (the clip has no
-    blur measurement), else S, T, fps, H, W and the blur_stats keys."""
+    """Blur record of a clip from uint8 gray frames and its pose; empty without a visible torso."""
     kp = np.asarray(pose['kp'], dtype=np.float64).copy()
     T = min(len(gray_frames), len(kp))
     frames, kp = gray_frames[:T], kp[:T]
